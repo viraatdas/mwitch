@@ -10,7 +10,11 @@ struct SwitcherSession {
     var snapshot: SwitcherPanelSnapshot { listState.snapshot }
 
     mutating func start(entries: [WindowEntry], reverse: Bool = false) -> SwitcherSessionResult {
-        guard !entries.isEmpty else { return .none }
+        if entries.isEmpty {
+            _ = listState.update(entries: [], selection: -1)
+            isVisible = true
+            return .render(scrollTarget: nil)
+        }
         let initialSelection = reverse ? entries.count - 1 : min(1, entries.count - 1)
         _ = listState.update(entries: entries, selection: initialSelection)
         isVisible = true

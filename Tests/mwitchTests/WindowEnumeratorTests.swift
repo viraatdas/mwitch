@@ -381,6 +381,78 @@ final class WindowEnumeratorTests: XCTestCase {
         XCTAssertEqual(entries.map(\.cgWindowID), [60])
     }
 
+    func testDisplayFilterKeepsOnlyWindowsOnTargetDisplay() {
+        let displays = [
+            WindowEnumerator.DisplayBounds(displayID: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080)),
+            WindowEnumerator.DisplayBounds(displayID: 2, frame: CGRect(x: 1920, y: 0, width: 2560, height: 1440))
+        ]
+        let onPrimary = rawWindow(
+            id: 101, pid: 100, owner: "Safari", title: "Primary", isOnscreen: true,
+            bounds: CGRect(x: 100, y: 100, width: 800, height: 600)
+        )
+        let onSecondary = rawWindow(
+            id: 102, pid: 200, owner: "Terminal", title: "Secondary", isOnscreen: true,
+            bounds: CGRect(x: 2100, y: 100, width: 800, height: 600)
+        )
+        let offAllDisplays = rawWindow(
+            id: 103, pid: 300, owner: "Notes", title: "Offscreen", isOnscreen: false,
+            bounds: CGRect(x: -5000, y: -5000, width: 800, height: 600)
+        )
+
+        let secondaryFilter = WindowEnumerator.DisplayFilter(targetDisplayID: 2, displays: displays)
+        let entries = buildEntries(
+            onScreenWindows: [onPrimary, onSecondary],
+            allWindows: [onPrimary, onSecondary, offAllDisplays],
+            displayFilter: secondaryFilter
+        )
+
+        XCTAssertEqual(entries.map(\.cgWindowID), [102])
+    }
+
+    func testDisplayFilterAssignsStraddlingWindowByLargestOverlap() {
+        let displays = [
+            WindowEnumerator.DisplayBounds(displayID: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080)),
+            WindowEnumerator.DisplayBounds(displayID: 2, frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+        ]
+        // 700px wide on display 1 (1220..1920), 100px wide on display 2 (1920..2020)
+        let mostlyPrimary = rawWindow(
+            id: 201, pid: 100, owner: "Safari", title: "Mostly Primary", isOnscreen: true,
+            bounds: CGRect(x: 1220, y: 100, width: 800, height: 600)
+        )
+        // 100px wide on display 1 (1820..1920), 700px wide on display 2 (1920..2620)
+        let mostlySecondary = rawWindow(
+            id: 202, pid: 200, owner: "Terminal", title: "Mostly Secondary", isOnscreen: true,
+            bounds: CGRect(x: 1820, y: 100, width: 800, height: 600)
+        )
+
+        let primaryEntries = buildEntries(
+            onScreenWindows: [mostlyPrimary, mostlySecondary],
+            displayFilter: WindowEnumerator.DisplayFilter(targetDisplayID: 1, displays: displays)
+        )
+        let secondaryEntries = buildEntries(
+            onScreenWindows: [mostlyPrimary, mostlySecondary],
+            displayFilter: WindowEnumerator.DisplayFilter(targetDisplayID: 2, displays: displays)
+        )
+
+        XCTAssertEqual(primaryEntries.map(\.cgWindowID), [201])
+        XCTAssertEqual(secondaryEntries.map(\.cgWindowID), [202])
+    }
+
+    func testDisplayFilterFailsOpenForSingleDisplay() {
+        let singleDisplay = WindowEnumerator.DisplayFilter(
+            targetDisplayID: 1,
+            displays: [WindowEnumerator.DisplayBounds(displayID: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))]
+        )
+        let offBounds = rawWindow(
+            id: 301, pid: 100, owner: "Safari", title: "Off-bounds", isOnscreen: true,
+            bounds: CGRect(x: 2500, y: 100, width: 800, height: 600)
+        )
+
+        let entries = buildEntries(onScreenWindows: [offBounds], displayFilter: singleDisplay)
+
+        XCTAssertEqual(entries.map(\.cgWindowID), [301])
+    }
+
     /// Windows are assigned to a Space unless listed in `spacelessWindows`
     /// (background tab surfaces) or `unknownSpaceWindows` (query failed).
     /// PIDs in `axBrokenPIDs` simulate an app whose AX window query fails
@@ -392,7 +464,8 @@ final class WindowEnumeratorTests: XCTestCase {
         spacelessWindows: Set<CGWindowID> = [],
         unknownSpaceWindows: Set<CGWindowID> = [],
         hiddenPIDs: Set<pid_t> = [],
-        axBrokenPIDs: Set<pid_t> = []
+        axBrokenPIDs: Set<pid_t> = [],
+        displayFilter: WindowEnumerator.DisplayFilter? = nil
     ) -> [WindowEntry] {
         WindowEnumerator.entries(
             onScreenWindows: onScreenWindows,
@@ -410,7 +483,8 @@ final class WindowEnumeratorTests: XCTestCase {
                 if unknownSpaceWindows.contains(windowID) { return nil }
                 return !spacelessWindows.contains(windowID)
             },
-            isAppHidden: { hiddenPIDs.contains($0) }
+            isAppHidden: { hiddenPIDs.contains($0) },
+            displayFilter: displayFilter
         )
     }
 

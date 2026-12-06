@@ -31,6 +31,38 @@ enum WindowEnumerator {
         let isOnscreen: Bool
     }
 
+    struct DisplayBounds: Equatable {
+        let displayID: CGDirectDisplayID
+        let frame: CGRect
+    }
+
+    struct DisplayFilter: Equatable {
+        let targetDisplayID: CGDirectDisplayID
+        let displays: [DisplayBounds]
+
+        /// Returns true when the window's largest overlapping display is
+        /// `targetDisplayID`. Fails open for single-display setups or if the
+        /// target display is missing from `displays`.
+        func contains(_ windowBounds: CGRect) -> Bool {
+            guard displays.count > 1,
+                  displays.contains(where: { $0.displayID == targetDisplayID }) else {
+                return true
+            }
+            var bestDisplayID: CGDirectDisplayID?
+            var bestArea: CGFloat = 0
+            for display in displays {
+                let overlap = windowBounds.intersection(display.frame)
+                guard !overlap.isNull, !overlap.isEmpty else { continue }
+                let area = overlap.width * overlap.height
+                if area > bestArea {
+                    bestArea = area
+                    bestDisplayID = display.displayID
+                }
+            }
+            return bestDisplayID == targetDisplayID
+        }
+    }
+
     struct AXWindowInfo {
         let title: String
         let role: String?
@@ -53,7 +85,7 @@ enum WindowEnumerator {
     /// Current-space on-screen windows keep CGWindowList front-to-back order;
     /// real standard windows from other Spaces, hidden apps, and minimized
     /// state are appended after AX validation.
-    static func enumerate() -> [WindowEntry] {
+    static func enumerate(displayFilter: DisplayFilter? = nil) -> [WindowEntry] {
         let onScreen = rawWindows(options: [.optionOnScreenOnly, .excludeDesktopElements])
         let all = rawWindows(options: [.optionAll, .excludeDesktopElements])
 
@@ -64,7 +96,8 @@ enum WindowEnumerator {
             axWindowsForPID: axWindows(pid:),
             appMetaForPID: appMeta(pid:ownerName:),
             isAssignedToASpace: WindowSpaces.isAssignedToASpace(_:),
-            isAppHidden: { NSRunningApplication(processIdentifier: $0)?.isHidden == true }
+            isAppHidden: { NSRunningApplication(processIdentifier: $0)?.isHidden == true },
+            displayFilter: displayFilter
         )
     }
 
@@ -75,7 +108,8 @@ enum WindowEnumerator {
         axWindowsForPID: (pid_t) -> [CGWindowID: AXWindowInfo]?,
         appMetaForPID: (pid_t, String) -> AppMeta,
         isAssignedToASpace: (CGWindowID) -> Bool?,
-        isAppHidden: (pid_t) -> Bool
+        isAppHidden: (pid_t) -> Bool,
+        displayFilter: DisplayFilter? = nil
     ) -> [WindowEntry] {
         var seenWindowIDs = Set<CGWindowID>()
         var seenTitles: [pid_t: Set<String>] = [:]
@@ -97,6 +131,7 @@ enum WindowEnumerator {
             guard window.pid != ownPID else { return }
             guard !seenWindowIDs.contains(window.cgWindowID) else { return }
             guard window.bounds.height >= 40, window.bounds.width >= 80 else { return }
+            if let displayFilter, !displayFilter.contains(window.bounds) { return }
 
             var axInfo: AXWindowInfo?
             var spaceMembership: Bool?

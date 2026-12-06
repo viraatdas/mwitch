@@ -5,17 +5,13 @@ import Cocoa
 /// advance selection; Cmd-up commits and activates.
 final class SwitcherController {
     private var panel: SwitcherPanel?
-    /// Read-only copies of the switcher shown on every display other than the
-    /// one holding the key panel, so Cmd+Tab is visible wherever you look.
-    /// They never call preWarm() — only the primary panel may own the app-wide
-    /// key monitor.
-    private var mirrorPanels: [SwitcherPanel] = []
     private var session = SwitcherSession()
     private var refreshRevision = 0
     private var refreshWorkItem: DispatchWorkItem?
     private var pendingCommand: (SwitcherWindowCommand, WindowEntry)?
     private var commitAfterRefresh = false
     private var lastCommitUptime: TimeInterval = -.infinity
+    private var activeDisplayFilter: WindowEnumerator.DisplayFilter?
 
     var isVisible: Bool { session.isVisible }
 
@@ -42,7 +38,10 @@ final class SwitcherController {
             // Enumerate first: the focused window is resolved against the list
             // that is about to be shown, so a native-tab surface can be mapped
             // onto the window this session will actually display.
-            let enumerated = WindowEnumerator.enumerate()
+            let screens = NSScreen.screens
+            let filter = Self.displayFilter(for: Self.activeScreen(in: screens), in: screens)
+            activeDisplayFilter = filter
+            let enumerated = WindowEnumerator.enumerate(displayFilter: filter)
             if ProcessInfo.processInfo.systemUptime - lastCommitUptime > 1.0 {
                 WindowRecencyTracker.shared.refreshFrontmostWindow(entries: enumerated)
             }
@@ -82,7 +81,7 @@ final class SwitcherController {
 
     private func refreshAfterWindowCommand(revision: Int, attemptsLeft: Int) {
         guard isVisible, revision == refreshRevision, let pending = pendingCommand else { return }
-        handle(session.refresh(entries: WindowEnumerator.enumerate()))
+        handle(session.refresh(entries: WindowEnumerator.enumerate(displayFilter: activeDisplayFilter)))
         guard isVisible else { return }
         let targetStillPresent: Bool
         switch pending.0 {
@@ -128,23 +127,7 @@ final class SwitcherController {
         }
         guard let panel else { return }
 
-        let screens = NSScreen.screens
-        let active = Self.activeScreen(in: screens)
-        let others = screens.filter { $0 !== active }
-
-        // One mirror per extra display, created on demand and reused between
-        // opens. The display list can change between sessions, so trim extras.
-        while mirrorPanels.count < others.count {
-            mirrorPanels.append(SwitcherPanel(delegate: self))
-        }
-        if mirrorPanels.count > others.count {
-            for extra in mirrorPanels[others.count...] { extra.dismiss() }
-            mirrorPanels.removeSubrange(others.count...)
-        }
-
-        for (mirror, screen) in zip(mirrorPanels, others) {
-            mirror.present(session.snapshot, on: screen, makeKeyPanel: false)
-        }
+        let active = Self.activeScreen(in: NSScreen.screens)
         panel.present(session.snapshot, on: active, makeKeyPanel: true)
     }
 
@@ -166,16 +149,24 @@ final class SwitcherController {
         return screens.first
     }
 
+    private static func displayFilter(
+        for activeScreen: NSScreen?,
+        in screens: [NSScreen]
+    ) -> WindowEnumerator.DisplayFilter? {
+        guard let targetDisplayID = activeScreen?.displayID else { return nil }
+        let displays = screens.compactMap { screen -> WindowEnumerator.DisplayBounds? in
+            guard let id = screen.displayID else { return nil }
+            return WindowEnumerator.DisplayBounds(displayID: id, frame: CGDisplayBounds(id))
+        }
+        return WindowEnumerator.DisplayFilter(targetDisplayID: targetDisplayID, displays: displays)
+    }
+
     private func hide() {
         panel?.dismiss()
-        for mirror in mirrorPanels { mirror.dismiss() }
     }
 
     private func renderPanel(scrollTarget: Int? = nil) {
         panel?.render(session.snapshot, scrollTarget: scrollTarget)
-        for mirror in mirrorPanels {
-            mirror.render(session.snapshot, scrollTarget: scrollTarget)
-        }
     }
 
     private func handle(_ result: SwitcherSessionResult, presenting: Bool = false) {
@@ -194,6 +185,7 @@ final class SwitcherController {
             refreshWorkItem = nil
             pendingCommand = nil
             commitAfterRefresh = false
+            activeDisplayFilter = nil
             hide()
             if let chosen {
                 WindowActivator.activate(chosen)

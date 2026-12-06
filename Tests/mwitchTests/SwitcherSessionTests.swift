@@ -39,6 +39,17 @@ final class SwitcherSessionTests: XCTestCase {
         }
     }
 
+    func testOpeningWithNoWindowsShowsEmptyStateAndDismissesCleanly() {
+        var session = SwitcherSession()
+
+        XCTAssertEqual(session.start(entries: []), .render(scrollTarget: nil))
+        XCTAssertTrue(session.isVisible)
+        XCTAssertNil(session.selectedEntry)
+        XCTAssertEqual(session.perform(.moveSelection(delta: 1)), .render(scrollTarget: nil))
+        XCTAssertEqual(session.perform(.commit), .dismiss(chosen: nil))
+        XCTAssertFalse(session.isVisible)
+    }
+
     func testMoveSelectionAdvancesWithinVisibleRows() {
         var session = startedSession()
 

@@ -13,13 +13,22 @@ struct SwitcherPanelView: View {
     let onCommit: (Int) -> Void
 
     var body: some View {
-        SwitcherWindowList(
-            entries: entries, selectedRow: selectedRow, scrollTarget: scrollTarget,
-            scrollRequestID: scrollRequestID,
-            rowHeight: rowHeight, selectionInsetX: selectionInsetX,
-            selectionInsetY: selectionInsetY, selectionCornerRadius: selectionCornerRadius,
-            onCommit: onCommit
-        )
+        Group {
+            if entries.isEmpty {
+                Text("No windows on this display")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SwitcherWindowList(
+                    entries: entries, selectedRow: selectedRow, scrollTarget: scrollTarget,
+                    scrollRequestID: scrollRequestID,
+                    rowHeight: rowHeight, selectionInsetX: selectionInsetX,
+                    selectionInsetY: selectionInsetY, selectionCornerRadius: selectionCornerRadius,
+                    onCommit: onCommit
+                )
+            }
+        }
         .padding(8)
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
